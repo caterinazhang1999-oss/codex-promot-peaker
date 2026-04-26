@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { AnalyzeAssetInput, analyzeGroup, analyzeImage, analyzeKeyword } from "@/lib/analysis";
+import { AnalyzeAssetInput, analyzeGroup, analyzeKeyword } from "@/lib/analysis";
+import { generateAssetAnalysis } from "@/lib/analysis-service";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 
@@ -77,7 +78,11 @@ export async function POST(request: Request) {
       sourceType: body?.sourceType,
       tags: Array.isArray(body?.tags) ? body.tags : undefined
     };
-    const result = analyzeImage(input);
+    const imageUrl = typeof body?.imageUrl === "string" ? body.imageUrl : undefined;
+    const result = await generateAssetAnalysis({
+      ...input,
+      imageUrl
+    });
     await persistRun({
       projectId,
       type,

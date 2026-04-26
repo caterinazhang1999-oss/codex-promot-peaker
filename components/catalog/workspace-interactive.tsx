@@ -178,11 +178,13 @@ function normalizeLines(value: string) {
 export function WorkspaceInteractive({
   project,
   assets,
-  usingMock
+  usingMock,
+  visionEnabled
 }: {
   project: Project;
   assets: Asset[];
   usingMock: boolean;
+  visionEnabled: boolean;
 }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -338,6 +340,7 @@ export function WorkspaceInteractive({
       assetId: asset.id,
       title: asset.title,
       imageHint: asset.imageHint,
+      imageUrl: asset.imageUrl,
       sourceType: asset.sourceType,
       tags: asset.tags
     });
@@ -353,6 +356,22 @@ export function WorkspaceInteractive({
           : item
       )
     );
+  }
+
+  async function handleAnalyzeAssetCard(asset: Asset) {
+    setActiveAssetId(asset.id);
+
+    if (usingMock && !visionEnabled) {
+      setFlashMessage("当前是示例模式，系统不会真实读图，只会根据文件名和标签生成近似 Prompt。");
+    }
+
+    try {
+      await analyzeSingleAsset(asset);
+      setFlashMessage(`已完成 ${asset.title} 的单图分析。`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "单图分析失败，请稍后重试。";
+      setFlashMessage(message);
+    }
   }
 
   async function uploadAssetToSupabase({
@@ -703,11 +722,12 @@ export function WorkspaceInteractive({
     <div className="space-y-10">
       {usingMock ? (
         <section className="paper-note p-5 text-[13px] leading-7 text-black/58">
-          当前显示的是示例工作台。配置好 Supabase 后，这里会直接切换为真实上传、真实存储和真实项目数据。
+          当前显示的是示例工作台。这里上传的图片不会进入真实云端链路，也不会被视觉模型读取；系统只能根据文件名和标签生成近似 Prompt。要得到和图片内容对应的提示词，需要配置 Supabase 和 `OPENAI_API_KEY`。
         </section>
       ) : (
         <section className="paper-note p-5 text-[13px] leading-7 text-black/58">
           当前工作台已连接 Supabase：图片会上传到 Storage，素材记录会写入 Postgres，聚合分析结果会写入 runs。
+          {!visionEnabled ? " 但目前还没有配置 `OPENAI_API_KEY`，单图分析会回退到本地规则，不会真实看图。" : ""}
         </section>
       )}
 
@@ -873,10 +893,7 @@ export function WorkspaceInteractive({
                           <button
                             type="button"
                             className="border border-black/12 px-3 py-2 text-[10px] uppercase tracking-[0.16em] transition hover:border-black/24"
-                            onClick={() => {
-                              setActiveAssetId(asset.id);
-                              setFlashMessage(`已切换到 ${asset.title} 的单图分析。`);
-                            }}
+                            onClick={() => void handleAnalyzeAssetCard(asset)}
                           >
                             Analyze
                           </button>
