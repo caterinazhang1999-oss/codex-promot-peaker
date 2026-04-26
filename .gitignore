@@ -1,0 +1,11 @@
+.next
+node_modules
+.env
+.env.local
+.env.*.local
+.vercel
+.DS_Store
+skills-staging
+dist
+coverage
+*.log

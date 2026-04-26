@@ -1,0 +1,214 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --paper: #f5f2ed;
+  --surface: #efede8;
+  --line: rgba(17, 17, 17, 0.1);
+  --ink: #111111;
+  --muted: rgba(17, 17, 17, 0.52);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Helvetica Neue", "Neue Haas Grotesk Text", "Nimbus Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  letter-spacing: -0.01em;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+.app-shell {
+  min-height: 100vh;
+}
+
+.site-header {
+  border-bottom: 1px solid var(--line);
+  background: rgba(245, 242, 237, 0.92);
+  backdrop-filter: blur(12px);
+}
+
+.section-rule {
+  border-top: 1px solid var(--line);
+}
+
+.catalog-panel {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.catalog-frame {
+  background: var(--surface);
+}
+
+.catalog-meta {
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.catalog-title {
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 500;
+}
+
+.catalog-price {
+  font-size: 11px;
+  color: rgba(17, 17, 17, 0.72);
+}
+
+.micro-label {
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(17, 17, 17, 0.42);
+}
+
+.paper-note {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.54);
+}
+
+.minimal-input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.58);
+  padding: 0.9rem 1rem;
+  outline: none;
+}
+
+.minimal-input:focus {
+  border-color: rgba(17, 17, 17, 0.26);
+}
+
+.upload-zone {
+  border: 1px dashed rgba(17, 17, 17, 0.16);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.42)),
+    var(--surface);
+  padding: 1.4rem;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    transform 180ms ease,
+    box-shadow 180ms ease;
+  cursor: pointer;
+  outline: none;
+}
+
+.upload-zone:hover,
+.upload-zone:focus-visible,
+.upload-zone.is-dragging {
+  border-color: rgba(17, 17, 17, 0.36);
+  box-shadow: 0 24px 48px rgba(17, 17, 17, 0.06);
+  transform: translateY(-1px);
+}
+
+.upload-zone.is-busy {
+  opacity: 0.84;
+}
+
+.asset-card {
+  transition: transform 180ms ease;
+}
+
+.asset-card-frame,
+.asset-card-meta {
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.asset-card:hover .asset-card-frame,
+.asset-card:hover .asset-card-meta {
+  border-color: rgba(17, 17, 17, 0.24);
+}
+
+.asset-card:hover .asset-card-frame {
+  box-shadow: 0 24px 48px rgba(17, 17, 17, 0.06);
+  transform: translateY(-2px);
+}
+
+.asset-card.is-active {
+  transform: translateY(-2px);
+}
+
+.asset-card.is-active .asset-card-frame,
+.asset-card.is-active .asset-card-meta {
+  border-color: rgba(17, 17, 17, 0.86);
+}
+
+.asset-card.is-selected .asset-card-frame {
+  box-shadow:
+    0 0 0 1px rgba(17, 17, 17, 0.24),
+    0 18px 42px rgba(17, 17, 17, 0.08);
+}
+
+.asset-status-chip {
+  position: absolute;
+  left: 0.75rem;
+  top: 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid rgba(17, 17, 17, 0.1);
+  background: rgba(255, 255, 255, 0.86);
+  padding: 0.35rem 0.55rem;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(17, 17, 17, 0.66);
+}
+
+.floating-toast {
+  pointer-events: none;
+  position: fixed;
+  right: 1.5rem;
+  top: 1.25rem;
+  z-index: 50;
+  max-width: min(360px, calc(100vw - 2rem));
+  border: 1px solid rgba(17, 17, 17, 0.12);
+  background: rgba(17, 17, 17, 0.9);
+  padding: 0.85rem 1rem;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 20px 48px rgba(17, 17, 17, 0.18);
+  opacity: 0;
+  transform: translateY(-10px);
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.floating-toast.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}

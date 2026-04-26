@@ -1,0 +1,668 @@
+"use client";
+
+import {
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from "react";
+import Link from "next/link";
+import { CatalogFigure, ColorDots, getVisualForId } from "@/components/catalog/catalog-primitives";
+import { mockGroupRun, mockKeywordRun } from "@/lib/mock-data";
+import type { AnalyzeRun, Asset, AssetAnalysis, Project } from "@/lib/types";
+
+function createPendingAnalysis(): AssetAnalysis {
+  return {
+    styleName: "Analyzing Reference",
+    mood: "extracting visual cues",
+    palette: ["#F4F1EB", "#D8D1C7", "#111111", "#9CA7AE"],
+    materials: ["pending"],
+    composition: ["analyzing uploaded reference"],
+    prompt: "Analyzing reference...",
+    negativePrompt: "n/a"
+  };
+}
+
+function formatAssetTitle(name: string, sourceType: Asset["sourceType"], index: number) {
+  const cleaned = name
+    .replace(/\.[^.]+$/, "")
+    .replace(/[_-]+/g, " ")
+    .trim();
+
+  if (cleaned) {
+    return cleaned.slice(0, 40);
+  }
+
+  return sourceType === "PASTE" ? `Pasted Study ${index}` : `Uploaded Study ${index}`;
+}
+
+function createLocalAsset({
+  file,
+  projectId,
+  sourceType,
+  index
+}: {
+  file: File;
+  projectId: string;
+  sourceType: Asset["sourceType"];
+  index: number;
+}) {
+  return {
+    id: `local_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 8)}`,
+    projectId,
+    title: formatAssetTitle(file.name, sourceType, index),
+    createdAt: new Date().toISOString(),
+    sourceType,
+    analysisStatus: "pending" as const,
+    imageHint: file.name,
+    previewUrl: URL.createObjectURL(file),
+    tags: sourceType === "PASTE" ? ["clipboard", "new reference"] : ["upload", "new reference"],
+    analysis: createPendingAnalysis()
+  } satisfies Asset;
+}
+
+async function copyText(value: string) {
+  if (typeof navigator === "undefined" || !navigator.clipboard) {
+    return false;
+  }
+
+  await navigator.clipboard.writeText(value);
+  return true;
+}
+
+function getClipboardFilesFromPaste(items: DataTransferItemList) {
+  return Array.from(items)
+    .filter((item) => item.type.startsWith("image/"))
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => Boolean(file));
+}
+
+async function getClipboardFilesFromRead(items: ClipboardItem[]) {
+  const files = await Promise.all(
+    items.flatMap((item, index) =>
+      item.types
+        .filter((type) => type.startsWith("image/"))
+        .map(async (type) => {
+          const blob = await item.getType(type);
+          return new File([blob], `clipboard-${Date.now()}-${index}.${type.split("/")[1] ?? "png"}`, { type });
+        })
+    )
+  );
+
+  return files.filter((file) => file.size > 0);
+}
+
+async function requestAnalyze<T>(payload: Record<string, unknown>) {
+  const response = await fetch("/api/analyze", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+
+  if (!response.ok) {
+    throw new Error("分析服务暂时不可用。");
+  }
+
+  return (await response.json()) as T;
+}
+
+export function WorkspaceInteractive({
+  project,
+  assets,
+  usingMock
+}: {
+  project: Project;
+  assets: Asset[];
+  usingMock: boolean;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const dropzoneRef = useRef<HTMLDivElement | null>(null);
+  const objectUrlsRef = useRef<string[]>([]);
+
+  const [assetItems, setAssetItems] = useState<Asset[]>(assets);
+  const [activeDate, setActiveDate] = useState<string>("ALL");
+  const [activeAssetId, setActiveAssetId] = useState<string | null>(assets[0]?.id ?? null);
+  const [selectedIds, setSelectedIds] = useState<string[]>(assets.slice(0, 2).map((asset) => asset.id));
+  const [keywordText, setKeywordText] = useState(
+    "warm editorial archive, soft industrial objects, pale square stages, tiny catalog labels, low-saturation accent dots, Scandinavian product calm"
+  );
+  const [keywordRun, setKeywordRun] = useState<AnalyzeRun>(mockKeywordRun);
+  const [groupRun, setGroupRun] = useState<AnalyzeRun>(mockGroupRun);
+  const [flashMessage, setFlashMessage] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isGeneratingKeyword, setIsGeneratingKeyword] = useState(false);
+  const [isGeneratingGroup, setIsGeneratingGroup] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!flashMessage) {
+      return undefined;
+    }
+
+    const timeout = window.setTimeout(() => {
+      setFlashMessage(null);
+    }, 2200);
+
+    return () => window.clearTimeout(timeout);
+  }, [flashMessage]);
+
+  const allDates = useMemo(
+    () => ["ALL", ...Array.from(new Set(assetItems.map((asset) => asset.createdAt.slice(0, 10))))],
+    [assetItems]
+  );
+
+  const filteredAssets = useMemo(() => {
+    if (activeDate === "ALL") {
+      return assetItems;
+    }
+
+    return assetItems.filter((asset) => asset.createdAt.startsWith(activeDate));
+  }, [activeDate, assetItems]);
+
+  const activeAsset =
+    filteredAssets.find((asset) => asset.id === activeAssetId) ??
+    assetItems.find((asset) => asset.id === activeAssetId) ??
+    filteredAssets[0] ??
+    assetItems[0] ??
+    null;
+
+  const selectedAssets = useMemo(
+    () => assetItems.filter((asset) => selectedIds.includes(asset.id)),
+    [assetItems, selectedIds]
+  );
+
+  async function analyzeSingleAsset(asset: Asset) {
+    const payload = await requestAnalyze<{ result: AssetAnalysis }>({
+      type: "image",
+      assetId: asset.id,
+      title: asset.title,
+      imageHint: asset.imageHint,
+      sourceType: asset.sourceType,
+      tags: asset.tags
+    });
+
+    setAssetItems((current) =>
+      current.map((item) =>
+        item.id === asset.id
+          ? {
+              ...item,
+              analysisStatus: "ready",
+              analysis: payload.result
+            }
+          : item
+      )
+    );
+  }
+
+  async function handleIncomingFiles(files: File[], sourceType: Asset["sourceType"]) {
+    if (files.length === 0) {
+      return;
+    }
+
+    const localAssets = files.map((file, index) =>
+      createLocalAsset({
+        file,
+        projectId: project.id,
+        sourceType,
+        index: assetItems.length + index + 1
+      })
+    );
+
+    localAssets.forEach((asset) => {
+      if (asset.previewUrl) {
+        objectUrlsRef.current.push(asset.previewUrl);
+      }
+    });
+
+    setIsUploading(true);
+    setAssetItems((current) => [...localAssets, ...current]);
+    setActiveAssetId(localAssets[0]?.id ?? null);
+    setSelectedIds((current) => uniqueIds([...localAssets.map((asset) => asset.id), ...current]).slice(0, 6));
+    setFlashMessage(`已接收 ${localAssets.length} 张新图片，正在分析中。`);
+
+    try {
+      await Promise.all(localAssets.map((asset) => analyzeSingleAsset(asset)));
+      setFlashMessage(`已完成 ${localAssets.length} 张图片的初步分析。`);
+    } catch {
+      setAssetItems((current) =>
+        current.map((item) =>
+          localAssets.some((asset) => asset.id === item.id)
+            ? {
+                ...item,
+                analysisStatus: "ready",
+                analysis: {
+                  ...item.analysis,
+                  styleName: "Analysis Fallback",
+                  mood: "analysis unavailable, please retry",
+                  composition: ["analysis fallback generated for prototype"],
+                  prompt: "minimal catalog product study, calm grid, pale background, object-centered composition"
+                }
+              }
+            : item
+        )
+      );
+      setFlashMessage("上传已完成，但部分图片分析失败，系统已使用演示级回退结果。");
+    } finally {
+      setIsUploading(false);
+    }
+  }
+
+  async function handleKeywordGenerate() {
+    setIsGeneratingKeyword(true);
+
+    try {
+      const payload = await requestAnalyze<{ result: AnalyzeRun }>({
+        type: "keyword",
+        input: keywordText
+      });
+
+      setKeywordRun(payload.result);
+      setFlashMessage("已通过真实分析接口生成新的关键词 Prompt。");
+    } catch {
+      setFlashMessage("关键词分析暂时失败，请稍后重试。");
+    } finally {
+      setIsGeneratingKeyword(false);
+    }
+  }
+
+  async function handleGroupAnalyze() {
+    setIsGeneratingGroup(true);
+
+    try {
+      const payload = await requestAnalyze<{ result: AnalyzeRun }>({
+        type: "group",
+        assets: selectedAssets.map((asset) => ({
+          id: asset.id,
+          title: asset.title,
+          imageHint: asset.imageHint,
+          tags: asset.tags,
+          sourceType: asset.sourceType,
+          analysis: asset.analysis
+        }))
+      });
+
+      setGroupRun(payload.result);
+      setFlashMessage(`已完成 ${selectedAssets.length} 张图片的聚合分析。`);
+    } catch {
+      setFlashMessage("聚合分析失败，请稍后重试。");
+    } finally {
+      setIsGeneratingGroup(false);
+    }
+  }
+
+  async function handleClipboardRead() {
+    const clipboard = navigator.clipboard as Clipboard & {
+      read?: () => Promise<ClipboardItem[]>;
+    };
+
+    if (!clipboard.read) {
+      dropzoneRef.current?.focus();
+      setFlashMessage("此浏览器不支持直接读取剪贴板，请先点中上传区再按 Cmd/Ctrl+V。");
+      return;
+    }
+
+    try {
+      const items = await clipboard.read();
+      const files = await getClipboardFilesFromRead(items);
+
+      if (files.length === 0) {
+        setFlashMessage("剪贴板里暂时没有可用图片。");
+        return;
+      }
+
+      await handleIncomingFiles(files, "PASTE");
+    } catch {
+      dropzoneRef.current?.focus();
+      setFlashMessage("无法直接读取剪贴板，请点中上传区后用 Cmd/Ctrl+V 粘贴图片。");
+    }
+  }
+
+  function toggleSelected(assetId: string) {
+    setSelectedIds((current) => (current.includes(assetId) ? current.filter((id) => id !== assetId) : [...current, assetId]));
+  }
+
+  async function handleCopy(value: string, message: string) {
+    const copied = await copyText(value);
+    setFlashMessage(copied ? message : "当前环境不支持剪贴板复制。");
+  }
+
+  function handleFileInputChange(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    void handleIncomingFiles(files, "UPLOAD");
+    event.target.value = "";
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("image/"));
+    void handleIncomingFiles(files, "UPLOAD");
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
+    const files = getClipboardFilesFromPaste(event.clipboardData.items);
+
+    if (files.length > 0) {
+      event.preventDefault();
+      void handleIncomingFiles(files, "PASTE");
+    }
+  }
+
+  return (
+    <div className="space-y-10">
+      {usingMock ? (
+        <section className="paper-note p-5 text-[13px] leading-7 text-black/58">
+          当前显示的是示例工作台，但交互已经接近正式演示原型：支持拖拽上传、粘贴图片、真实分析接口调用和复制提示反馈。
+        </section>
+      ) : null}
+
+      <div className={`floating-toast ${flashMessage ? "is-visible" : ""}`}>{flashMessage}</div>
+
+      <section className="grid gap-8 lg:grid-cols-[1.02fr_0.98fr]">
+        <div>
+          <p className="micro-label">Research: {project.name}</p>
+          <h1 className="mt-3 text-[48px] font-medium leading-[0.98] tracking-[-0.06em]">
+            A clickable reference workspace with catalog calm and research-grade precision.
+          </h1>
+        </div>
+        <div className="section-rule pt-6">
+          <p className="text-[13px] leading-7 text-black/56">
+            The reference language is now translated into a usable product prototype: upload live images, trigger grouped analysis, and copy prompts from a shelf-like archive interface.
+          </p>
+        </div>
+      </section>
+
+      <section className="section-rule pt-8">
+        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <p className="micro-label">Project Description</p>
+            <p className="mt-3 max-w-3xl text-[14px] leading-7 text-black/64">{project.description || "No description yet."}</p>
+            <div className="mt-5 flex flex-wrap gap-2">
+              {allDates.map((date) => (
+                <button
+                  key={date}
+                  type="button"
+                  onClick={() => setActiveDate(date)}
+                  className={`border px-3 py-2 text-[11px] transition ${
+                    activeDate === date
+                      ? "border-black bg-black text-white"
+                      : "border-black/10 bg-transparent text-black/58 hover:border-black/24"
+                  }`}
+                >
+                  {date === "ALL" ? "All Dates" : date}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-3 text-[12px] uppercase tracking-[0.18em] text-black/62">
+            <button
+              type="button"
+              className="border border-black bg-black px-4 py-3 text-white disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={isGeneratingGroup || selectedAssets.length === 0}
+              onClick={() => void handleGroupAnalyze()}
+            >
+              {isGeneratingGroup ? "Analyzing..." : "Analyze Group"}
+            </button>
+            <button
+              type="button"
+              className="border border-black/12 px-4 py-3 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={isUploading}
+              onClick={() => inputRef.current?.click()}
+            >
+              Choose Files
+            </button>
+          </div>
+        </div>
+
+        <div className="grid gap-8 xl:grid-cols-[1.25fr_0.75fr]">
+          <div>
+            <div
+              ref={dropzoneRef}
+              tabIndex={0}
+              className={`upload-zone mb-5 ${isDragging ? "is-dragging" : ""} ${isUploading ? "is-busy" : ""}`}
+              onClick={() => inputRef.current?.click()}
+              onDrop={handleDrop}
+              onPaste={handlePaste}
+              onDragEnter={(event) => {
+                event.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={(event) => {
+                event.preventDefault();
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setIsDragging(false);
+                }
+              }}
+            >
+              <input ref={inputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleFileInputChange} />
+              <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+                <div>
+                  <p className="micro-label">Intake</p>
+                  <h2 className="mt-3 text-[26px] font-medium tracking-[-0.05em]">Drop, paste, or click to upload references</h2>
+                  <p className="mt-3 max-w-xl text-[13px] leading-7 text-black/58">
+                    直接拖拽图片到这里，或点中区域后按 Cmd/Ctrl+V 粘贴截图。新素材会立刻进入左侧网格，并触发单图分析。
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="border border-black bg-black px-4 py-3 text-[11px] uppercase tracking-[0.16em] text-white"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      inputRef.current?.click();
+                    }}
+                  >
+                    Upload
+                  </button>
+                  <button
+                    type="button"
+                    className="border border-black/12 px-4 py-3 text-[11px] uppercase tracking-[0.16em]"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void handleClipboardRead();
+                    }}
+                  >
+                    Paste Image
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {filteredAssets.length === 0 ? (
+                <div className="paper-note col-span-full p-8 text-[13px] leading-7 text-black/58">
+                  当前日期下没有素材，试试切换其他日期，或者使用上方拖拽区新增参考图。
+                </div>
+              ) : (
+                filteredAssets.map((asset) => {
+                  const visual = getVisualForId(asset.id);
+                  const isActive = activeAsset?.id === asset.id;
+                  const isSelected = selectedIds.includes(asset.id);
+
+                  return (
+                    <article key={asset.id} className={`asset-card ${isActive ? "is-active" : ""} ${isSelected ? "is-selected" : ""}`}>
+                      <button type="button" onClick={() => setActiveAssetId(asset.id)} className="block w-full text-left">
+                        <div className="asset-card-frame catalog-frame aspect-square border p-4">
+                          {asset.previewUrl ? (
+                            <img src={asset.previewUrl} alt={asset.title} className="h-full w-full object-contain" />
+                          ) : (
+                            <CatalogFigure variant={visual.variant} className="h-full" />
+                          )}
+                          {asset.analysisStatus === "pending" ? <span className="asset-status-chip">Analyzing</span> : null}
+                        </div>
+                      </button>
+                      <div className="asset-card-meta border-x border-b px-3 pb-3 pt-2">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="catalog-title">{asset.title}</p>
+                            <p className="catalog-price mt-1">{asset.analysis.styleName}</p>
+                          </div>
+                          <button
+                            type="button"
+                            className={`text-[10px] uppercase tracking-[0.16em] transition ${isSelected ? "text-black" : "text-black/38 hover:text-black/64"}`}
+                            onClick={() => toggleSelected(asset.id)}
+                          >
+                            {isSelected ? "Selected" : "Select"}
+                          </button>
+                        </div>
+                        <ColorDots colors={asset.analysis.palette.length > 0 ? asset.analysis.palette : visual.colors} />
+                        <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-[0.16em] text-black/44">
+                          <span>{asset.analysisStatus === "ready" ? "Analyzed" : "Pending"}</span>
+                          <span>{asset.createdAt.slice(0, 10)}</span>
+                        </div>
+                        <div className="mt-3 flex gap-2">
+                          <button
+                            type="button"
+                            className="border border-black/12 px-3 py-2 text-[10px] uppercase tracking-[0.16em] transition hover:border-black/24"
+                            onClick={() => {
+                              setActiveAssetId(asset.id);
+                              setFlashMessage(`已切换到 ${asset.title} 的单图分析。`);
+                            }}
+                          >
+                            Analyze
+                          </button>
+                          <button
+                            type="button"
+                            className="border border-black/12 px-3 py-2 text-[10px] uppercase tracking-[0.16em] transition hover:border-black/24"
+                            onClick={() => void handleCopy(asset.analysis.prompt, `已复制 ${asset.title} 的 Prompt。`)}
+                          >
+                            Copy Prompt
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          <aside className="space-y-4">
+            <section className="paper-note p-5">
+              <p className="micro-label">Keyword Prompt</p>
+              <h2 className="mt-3 text-[22px] font-medium tracking-[-0.04em]">Search Terms</h2>
+              <p className="mt-3 text-[13px] leading-7 text-black/58">
+                编辑下面的关键词，然后通过真实分析接口生成新的长 Prompt，适合直接复制到 AI 图像工具中。
+              </p>
+              <textarea
+                value={keywordText}
+                onChange={(event) => setKeywordText(event.target.value)}
+                className="minimal-input mt-5 min-h-[120px] resize-none text-[13px] leading-7 text-black/72"
+              />
+              <div className="mt-4 flex flex-wrap gap-2">
+                {keywordRun.keywords.map((keyword) => (
+                  <button
+                    key={keyword}
+                    type="button"
+                    className="border border-black/8 px-3 py-2 text-[11px] text-black/62 transition hover:border-black/18"
+                    onClick={() => setKeywordText((current) => `${current}, ${keyword}`)}
+                  >
+                    {keyword}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-5 border border-black/8 bg-[#f8f6f1] p-4 text-[12px] leading-7 text-black/74">{keywordRun.prompt}</div>
+              <div className="mt-4 flex gap-2">
+                <button
+                  type="button"
+                  className="border border-black bg-black px-4 py-3 text-[11px] uppercase tracking-[0.16em] text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={isGeneratingKeyword}
+                  onClick={() => void handleKeywordGenerate()}
+                >
+                  {isGeneratingKeyword ? "Generating..." : "Generate Prompt"}
+                </button>
+                <button
+                  type="button"
+                  className="border border-black/12 px-4 py-3 text-[11px] uppercase tracking-[0.16em]"
+                  onClick={() => void handleCopy(keywordRun.prompt, "已复制关键词生成结果。")}
+                >
+                  Copy
+                </button>
+              </div>
+            </section>
+
+            <section className="paper-note p-5">
+              <p className="micro-label">Single Image Output</p>
+              {activeAsset ? (
+                <>
+                  <h2 className="mt-3 text-[22px] font-medium tracking-[-0.04em]">{activeAsset.analysis.styleName}</h2>
+                  <p className="mt-3 text-[13px] leading-7 text-black/58">{activeAsset.analysis.mood}</p>
+                  <ColorDots colors={activeAsset.analysis.palette} className="mt-4" />
+                  <div className="mt-5 space-y-2">
+                    {activeAsset.analysis.composition.map((item) => (
+                      <div key={item} className="border border-black/8 bg-white/54 px-3 py-3 text-[12px] leading-6 text-black/68">
+                        {item}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-5 border border-black/8 bg-[#f8f6f1] p-4 text-[12px] leading-7 text-black/74">
+                    {activeAsset.analysis.prompt}
+                  </div>
+                  <div className="mt-4 flex gap-2">
+                    <button
+                      type="button"
+                      className="border border-black/12 px-4 py-3 text-[11px] uppercase tracking-[0.16em]"
+                      onClick={() => void handleCopy(activeAsset.analysis.prompt, `已复制 ${activeAsset.title} 的单图 Prompt。`)}
+                    >
+                      Copy Single Prompt
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p className="mt-3 text-[13px] leading-7 text-black/58">当前没有可展示的单图分析。</p>
+              )}
+            </section>
+
+            <section className="paper-note p-5">
+              <p className="micro-label">Group Analysis</p>
+              <h2 className="mt-3 text-[22px] font-medium tracking-[-0.04em]">{groupRun.title}</h2>
+              <p className="mt-3 text-[13px] leading-7 text-black/58">{groupRun.summary}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {groupRun.keywords.map((keyword) => (
+                  <span key={keyword} className="border border-black/8 px-3 py-2 text-[11px] text-black/62">
+                    {keyword}
+                  </span>
+                ))}
+              </div>
+              <div className="mt-5 border border-black/8 bg-white/54 p-4 text-[12px] leading-7 text-black/72">{groupRun.prompt}</div>
+              <div className="mt-4 flex gap-2">
+                <button
+                  type="button"
+                  className="border border-black/12 px-4 py-3 text-[11px] uppercase tracking-[0.16em]"
+                  onClick={() => void handleCopy(groupRun.prompt, "已复制聚合分析结果。")}
+                >
+                  Copy Group Prompt
+                </button>
+              </div>
+              <div className="mt-5 flex items-center justify-between border-t border-black/8 pt-4 text-[11px] uppercase tracking-[0.18em] text-black/44">
+                <span>{selectedAssets.length} items selected</span>
+                <Link href="/projects" className="hover:text-black">
+                  Back to Archive
+                </Link>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function uniqueIds(values: string[]) {
+  return Array.from(new Set(values.filter(Boolean)));
+}
