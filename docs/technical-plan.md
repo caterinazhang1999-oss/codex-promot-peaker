@@ -17,8 +17,9 @@
 ### 分析层
 
 - 一个统一分析入口 `/api/analyze`
-- 图像模型负责识别图片特征
-- 文本模型负责整理成 Prompt
+- OpenAI Responses API 负责真实视觉观察
+- 本地规则作为无 key 时的轻量回退
+- 结构化输出负责整理成 Prompt 与验证字段
 
 ### 部署
 
@@ -46,7 +47,7 @@ Browser
 
 ## 4. 数据结构
 
-轻量版第一阶段只保留 3 张核心表。
+轻量版当前阶段保留 5 张核心表和 2 张扩展表。
 
 ### 4.1 projects
 
@@ -87,6 +88,40 @@ Browser
 - `type` 取值：`keyword`、`image`、`group`
 - 关键词生成和多图聚合都可以放在这里
 
+### 4.4 asset_corrections
+
+- id
+- asset_id
+- project_id
+- corrected_analysis_json
+- notes
+- created_at
+
+说明：
+
+- 每次人工修正都会写一条历史
+- `assets.analysis_json` 保存当前最终版本
+
+### 4.5 asset_validations
+
+- id
+- asset_id
+- project_id
+- target_tool
+- mode
+- prompt_used
+- negative_prompt
+- generated_image_url
+- score_breakdown_json
+- overall_score
+- notes
+- created_at
+
+说明：
+
+- 用于记录“这条 Prompt 在其他工具中的复现效果”
+- 支持 `text_only` 与 `reference_assisted` 两种验证模式
+
 ## 5. API 设计
 
 ### `GET /api/projects`
@@ -103,11 +138,27 @@ Browser
 
 ### `POST /api/assets`
 
-写入图片元数据。
+写入图片元数据，并在配置 OpenAI key 时触发真实视觉分析。
 
 ### `POST /api/assets/upload-url`
 
 生成上传到 Supabase Storage 的签名地址。
+
+### `POST /api/assets/[assetId]/analysis`
+
+对已有素材重新做单图分析。
+
+### `PATCH /api/assets/[assetId]`
+
+保存人工修正后的分析结果，并写入修正历史。
+
+### `GET /api/assets/[assetId]/validations`
+
+读取某张图的复现验证记录。
+
+### `POST /api/assets/[assetId]/validations`
+
+写入某张图在外部工具中的复现评分和备注。
 
 ### `POST /api/analyze`
 
@@ -143,6 +194,7 @@ Browser
 - 图片直接上传到 Supabase Storage
 - 数据库存 URL 和分析结果
 - 展示时通过远端 URL 读取
+- 删除素材时同时删除云端对象，避免冗余占用
 
 ## 7. 页面落地方式
 
@@ -167,6 +219,8 @@ Browser
 - 多图聚合
 - 关键词生成
 - Prompt 复制
+- 人工修正
+- 复现验证记录
 
 ## 8. 开发顺序
 
@@ -196,13 +250,21 @@ Browser
 - 补多图聚合
 - 优化项目页内的筛选与复制体验
 
+### 第 6 步
+
+- 接入真实视觉分析层
+- 增加人工修正
+- 增加验证闭环
+
 ## 9. 当前仓库状态
 
 当前仓库已完成：
 
 - 轻量版页面骨架
 - Supabase 环境变量模板
-- 统一分析接口占位
+- 统一分析接口
+- OpenAI 视觉分析增强层
+- 人工修正与验证闭环
 - 轻量版 PRD 与技术文档
 
 下一步最适合直接开发的是：

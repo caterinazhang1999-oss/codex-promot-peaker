@@ -14,7 +14,7 @@ import { useRouter } from "next/navigation";
 import { createClient as createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { CatalogFigure, ColorDots, getVisualForId } from "@/components/catalog/catalog-primitives";
 import { mockGroupRun, mockKeywordRun } from "@/lib/mock-data";
-import type { AnalyzeRun, Asset, AssetAnalysis, Project } from "@/lib/types";
+import type { AnalyzeRun, Asset, AssetAnalysis, AssetValidation, Project, ValidationMode, ValidationScoreBreakdown } from "@/lib/types";
 
 interface AnalyzeResponse<T> {
   result: T;
@@ -30,6 +30,35 @@ interface UploadUrlResponse {
 
 interface CreateAssetResponse {
   asset: Asset;
+}
+
+interface UpdateAssetResponse {
+  asset: Asset;
+  message?: string;
+}
+
+interface ValidationListResponse {
+  items: AssetValidation[];
+}
+
+interface ValidationCreateResponse {
+  item: AssetValidation;
+  message?: string;
+}
+
+function createEmptyScoreBreakdown(): ValidationScoreBreakdown {
+  return {
+    composition: 70,
+    typography: 70,
+    color: 70,
+    structure: 70,
+    mood: 70
+  };
+}
+
+function averageScore(scoreBreakdown: ValidationScoreBreakdown) {
+  const values = Object.values(scoreBreakdown);
+  return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
 }
 
 function createPendingAnalysis(): AssetAnalysis {
@@ -113,9 +142,9 @@ async function getClipboardFilesFromRead(items: ClipboardItem[]) {
   return files.filter((file) => file.size > 0);
 }
 
-async function requestJson<T>(url: string, payload: Record<string, unknown>) {
+async function requestJson<T>(url: string, payload: Record<string, unknown>, options?: { method?: string }) {
   const response = await fetch(url, {
-    method: "POST",
+    method: options?.method ?? "POST",
     headers: {
       "Content-Type": "application/json"
     },
@@ -133,6 +162,17 @@ async function requestJson<T>(url: string, payload: Record<string, unknown>) {
 
 function uniqueIds(values: string[]) {
   return Array.from(new Set(values.filter(Boolean)));
+}
+
+function normalizeLines(value: string) {
+  return Array.from(
+    new Set(
+      value
+        .split(/\n+/g)
+        .map((item) => item.trim())
+        .filter(Boolean)
+    )
+  );
 }
 
 export function WorkspaceInteractive({
@@ -163,6 +203,23 @@ export function WorkspaceInteractive({
   const [isUploading, setIsUploading] = useState(false);
   const [isGeneratingKeyword, setIsGeneratingKeyword] = useState(false);
   const [isGeneratingGroup, setIsGeneratingGroup] = useState(false);
+  const [isReanalyzing, setIsReanalyzing] = useState(false);
+  const [isSavingCorrection, setIsSavingCorrection] = useState(false);
+  const [isRemovingAsset, setIsRemovingAsset] = useState(false);
+  const [isLoadingValidations, setIsLoadingValidations] = useState(false);
+  const [isSavingValidation, setIsSavingValidation] = useState(false);
+  const [validationItemsByAsset, setValidationItemsByAsset] = useState<Record<string, AssetValidation[]>>({});
+  const [correctionStyleName, setCorrectionStyleName] = useState("");
+  const [correctionMood, setCorrectionMood] = useState("");
+  const [correctionPrompt, setCorrectionPrompt] = useState("");
+  const [correctionNegativePrompt, setCorrectionNegativePrompt] = useState("");
+  const [correctionObservations, setCorrectionObservations] = useState("");
+  const [correctionNotes, setCorrectionNotes] = useState("");
+  const [validationTool, setValidationTool] = useState("OpenAI / Midjourney");
+  const [validationMode, setValidationMode] = useState<ValidationMode>("text_only");
+  const [validationGeneratedImageUrl, setValidationGeneratedImageUrl] = useState("");
+  const [validationNotes, setValidationNotes] = useState("");
+  const [validationScores, setValidationScores] = useState<ValidationScoreBreakdown>(createEmptyScoreBreakdown());
 
   useEffect(() => {
     return () => {
@@ -202,10 +259,77 @@ export function WorkspaceInteractive({
     assetItems[0] ??
     null;
 
+  useEffect(() => {
+    if (!activeAsset) {
+      setCorrectionStyleName("");
+      setCorrectionMood("");
+      setCorrectionPrompt("");
+      setCorrectionNegativePrompt("");
+      setCorrectionObservations("");
+      setCorrectionNotes("");
+      return;
+    }
+
+    setCorrectionStyleName(activeAsset.analysis.styleName);
+    setCorrectionMood(activeAsset.analysis.mood);
+    setCorrectionPrompt(activeAsset.analysis.prompt);
+    setCorrectionNegativePrompt(activeAsset.analysis.negativePrompt);
+    setCorrectionObservations((activeAsset.analysis.observations ?? []).join("\n"));
+    setCorrectionNotes("");
+  }, [activeAsset]);
+
   const selectedAssets = useMemo(
     () => assetItems.filter((asset) => selectedIds.includes(asset.id)),
     [assetItems, selectedIds]
   );
+
+  const activeValidationItems = activeAsset ? validationItemsByAsset[activeAsset.id] ?? [] : [];
+  const validationAverage = averageScore(validationScores);
+
+  function replaceAsset(nextAsset: Asset) {
+    setAssetItems((current) => current.map((item) => (item.id === nextAsset.id ? nextAsset : item)));
+    setSelectedIds((current) => current.map((id) => (id === nextAsset.id ? nextAsset.id : id)));
+    setActiveAssetId(nextAsset.id);
+  }
+
+  async function loadValidations(assetId: string) {
+    if (usingMock) {
+      return;
+    }
+
+    setIsLoadingValidations(true);
+
+    try {
+      const response = await fetch(`/api/assets/${assetId}/validations`, { cache: "no-store" });
+      const body = (await response.json().catch(() => ({}))) as ValidationListResponse & { message?: string };
+
+      if (!response.ok) {
+        throw new Error(body.message ?? "无法读取验证记录。");
+      }
+
+      setValidationItemsByAsset((current) => ({
+        ...current,
+        [assetId]: body.items ?? []
+      }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "无法读取验证记录。";
+      setFlashMessage(message);
+    } finally {
+      setIsLoadingValidations(false);
+    }
+  }
+
+  useEffect(() => {
+    if (usingMock || !activeAsset) {
+      return;
+    }
+
+    if (validationItemsByAsset[activeAsset.id]) {
+      return;
+    }
+
+    void loadValidations(activeAsset.id);
+  }, [activeAsset, usingMock, validationItemsByAsset]);
 
   async function analyzeSingleAsset(asset: Asset) {
     const payload = await requestJson<AnalyzeResponse<AssetAnalysis>>("/api/analyze", {
@@ -395,6 +519,125 @@ export function WorkspaceInteractive({
       setFlashMessage("聚合分析失败，请稍后重试。");
     } finally {
       setIsGeneratingGroup(false);
+    }
+  }
+
+  async function handleReanalyzeActiveAsset() {
+    if (!activeAsset || usingMock) {
+      if (activeAsset) {
+        await analyzeSingleAsset(activeAsset);
+      }
+      return;
+    }
+
+    setIsReanalyzing(true);
+
+    try {
+      const payload = await requestJson<UpdateAssetResponse>(`/api/assets/${activeAsset.id}/analysis`, {});
+      replaceAsset(payload.asset);
+      setFlashMessage(payload.message ?? `已重新分析 ${payload.asset.title}。`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "重新分析失败，请稍后重试。";
+      setFlashMessage(message);
+    } finally {
+      setIsReanalyzing(false);
+    }
+  }
+
+  async function handleSaveCorrection() {
+    if (!activeAsset || usingMock) {
+      setFlashMessage("示例模式下暂不写入人工修正。");
+      return;
+    }
+
+    setIsSavingCorrection(true);
+
+    try {
+      const payload = await requestJson<UpdateAssetResponse>(`/api/assets/${activeAsset.id}`, {
+        notes: correctionNotes,
+        analysisPatch: {
+          styleName: correctionStyleName,
+          mood: correctionMood,
+          prompt: correctionPrompt,
+          negativePrompt: correctionNegativePrompt,
+          observations: normalizeLines(correctionObservations)
+        }
+      }, { method: "PATCH" });
+
+      replaceAsset(payload.asset);
+      setFlashMessage(payload.message ?? `已保存 ${payload.asset.title} 的人工修正。`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "保存人工修正失败，请稍后重试。";
+      setFlashMessage(message);
+    } finally {
+      setIsSavingCorrection(false);
+    }
+  }
+
+  async function handleRemoveActiveAsset() {
+    if (!activeAsset || usingMock) {
+      setFlashMessage("示例模式下暂不删除素材。");
+      return;
+    }
+
+    setIsRemovingAsset(true);
+
+    try {
+      const response = await fetch(`/api/assets/${activeAsset.id}`, { method: "DELETE" });
+      const body = (await response.json().catch(() => ({}))) as { message?: string };
+
+      if (!response.ok) {
+        throw new Error(body.message ?? "删除素材失败。");
+      }
+
+      setAssetItems((current) => current.filter((item) => item.id !== activeAsset.id));
+      setSelectedIds((current) => current.filter((id) => id !== activeAsset.id));
+      setValidationItemsByAsset((current) => {
+        const next = { ...current };
+        delete next[activeAsset.id];
+        return next;
+      });
+      setFlashMessage(body.message ?? `已删除 ${activeAsset.title}。`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "删除素材失败。";
+      setFlashMessage(message);
+    } finally {
+      setIsRemovingAsset(false);
+    }
+  }
+
+  async function handleSaveValidation() {
+    if (!activeAsset || usingMock) {
+      setFlashMessage("示例模式下暂不写入验证记录。");
+      return;
+    }
+
+    setIsSavingValidation(true);
+
+    try {
+      const payload = await requestJson<ValidationCreateResponse>(`/api/assets/${activeAsset.id}/validations`, {
+        targetTool: validationTool,
+        mode: validationMode,
+        generatedImageUrl: validationGeneratedImageUrl,
+        notes: validationNotes,
+        promptUsed: correctionPrompt || activeAsset.analysis.prompt,
+        negativePrompt: correctionNegativePrompt || activeAsset.analysis.negativePrompt,
+        scoreBreakdown: validationScores
+      });
+
+      setValidationItemsByAsset((current) => ({
+        ...current,
+        [activeAsset.id]: [payload.item, ...(current[activeAsset.id] ?? [])]
+      }));
+      setValidationGeneratedImageUrl("");
+      setValidationNotes("");
+      setValidationScores(createEmptyScoreBreakdown());
+      setFlashMessage(payload.message ?? `已记录 ${activeAsset.title} 的复现验证。`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "保存验证记录失败，请稍后重试。";
+      setFlashMessage(message);
+    } finally {
+      setIsSavingValidation(false);
     }
   }
 
@@ -703,6 +946,15 @@ export function WorkspaceInteractive({
                 <>
                   <h2 className="mt-3 text-[22px] font-medium tracking-[-0.04em]">{activeAsset.analysis.styleName}</h2>
                   <p className="mt-3 text-[13px] leading-7 text-black/58">{activeAsset.analysis.mood}</p>
+                  <div className="mt-4 flex flex-wrap gap-2 text-[10px] uppercase tracking-[0.16em] text-black/42">
+                    <span className="border border-black/10 px-3 py-2">
+                      {activeAsset.analysis.analysisSource === "openai_vision" ? "OpenAI Vision" : "Heuristic"}
+                    </span>
+                    {activeAsset.analysis.subtype ? <span className="border border-black/10 px-3 py-2">{activeAsset.analysis.subtype}</span> : null}
+                    {typeof activeAsset.analysis.reproducibilityScore === "number" ? (
+                      <span className="border border-black/10 px-3 py-2">Repro {activeAsset.analysis.reproducibilityScore}</span>
+                    ) : null}
+                  </div>
                   <ColorDots colors={activeAsset.analysis.palette} className="mt-4" />
                   <div className="mt-5 space-y-2">
                     {activeAsset.analysis.composition.map((item) => (
@@ -711,10 +963,34 @@ export function WorkspaceInteractive({
                       </div>
                     ))}
                   </div>
+                  {activeAsset.analysis.observations && activeAsset.analysis.observations.length > 0 ? (
+                    <div className="mt-5">
+                      <p className="micro-label">Observed Cues</p>
+                      <div className="mt-3 space-y-2">
+                        {activeAsset.analysis.observations.map((item) => (
+                          <div key={item} className="border border-black/8 bg-white/54 px-3 py-3 text-[12px] leading-6 text-black/68">
+                            {item}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                  {activeAsset.analysis.detectedText && activeAsset.analysis.detectedText.length > 0 ? (
+                    <div className="mt-5">
+                      <p className="micro-label">Detected Text</p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {activeAsset.analysis.detectedText.map((item) => (
+                          <span key={item} className="border border-black/8 px-3 py-2 text-[11px] text-black/62">
+                            {item}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                   <div className="mt-5 border border-black/8 bg-[#f8f6f1] p-4 text-[12px] leading-7 text-black/74">
                     {activeAsset.analysis.prompt}
                   </div>
-                  <div className="mt-4 flex gap-2">
+                  <div className="mt-4 flex flex-wrap gap-2">
                     <button
                       type="button"
                       className="border border-black/12 px-4 py-3 text-[11px] uppercase tracking-[0.16em]"
@@ -722,6 +998,173 @@ export function WorkspaceInteractive({
                     >
                       Copy Single Prompt
                     </button>
+                    <button
+                      type="button"
+                      className="border border-black/12 px-4 py-3 text-[11px] uppercase tracking-[0.16em] disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={isReanalyzing}
+                      onClick={() => void handleReanalyzeActiveAsset()}
+                    >
+                      {isReanalyzing ? "Reanalyzing..." : "Re-analyze"}
+                    </button>
+                    <button
+                      type="button"
+                      className="border border-black/12 px-4 py-3 text-[11px] uppercase tracking-[0.16em] text-black/54 disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={isRemovingAsset}
+                      onClick={() => void handleRemoveActiveAsset()}
+                    >
+                      {isRemovingAsset ? "Removing..." : "Remove Asset"}
+                    </button>
+                  </div>
+
+                  <div className="mt-6 border-t border-black/8 pt-5">
+                    <p className="micro-label">Manual Correction</p>
+                    <p className="mt-3 text-[13px] leading-7 text-black/58">
+                      把自动分析结果手动修正后保存，这会更新当前素材的最终 Prompt，并留下修正历史供后续回看。
+                    </p>
+                    <div className="mt-4 grid gap-3">
+                      <input
+                        value={correctionStyleName}
+                        onChange={(event) => setCorrectionStyleName(event.target.value)}
+                        className="minimal-input text-[13px]"
+                        placeholder="Style name"
+                      />
+                      <input
+                        value={correctionMood}
+                        onChange={(event) => setCorrectionMood(event.target.value)}
+                        className="minimal-input text-[13px]"
+                        placeholder="Mood"
+                      />
+                      <textarea
+                        value={correctionPrompt}
+                        onChange={(event) => setCorrectionPrompt(event.target.value)}
+                        className="minimal-input min-h-[140px] resize-none text-[13px] leading-7 text-black/72"
+                        placeholder="Prompt"
+                      />
+                      <textarea
+                        value={correctionNegativePrompt}
+                        onChange={(event) => setCorrectionNegativePrompt(event.target.value)}
+                        className="minimal-input min-h-[90px] resize-none text-[13px] leading-7 text-black/72"
+                        placeholder="Negative prompt"
+                      />
+                      <textarea
+                        value={correctionObservations}
+                        onChange={(event) => setCorrectionObservations(event.target.value)}
+                        className="minimal-input min-h-[120px] resize-none text-[13px] leading-7 text-black/72"
+                        placeholder="Observed cues, one line per item"
+                      />
+                      <textarea
+                        value={correctionNotes}
+                        onChange={(event) => setCorrectionNotes(event.target.value)}
+                        className="minimal-input min-h-[90px] resize-none text-[13px] leading-7 text-black/72"
+                        placeholder="What was inaccurate and why?"
+                      />
+                    </div>
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="border border-black bg-black px-4 py-3 text-[11px] uppercase tracking-[0.16em] text-white disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={isSavingCorrection}
+                        onClick={() => void handleSaveCorrection()}
+                      >
+                        {isSavingCorrection ? "Saving..." : "Save Correction"}
+                      </button>
+                      <button
+                        type="button"
+                        className="border border-black/12 px-4 py-3 text-[11px] uppercase tracking-[0.16em]"
+                        onClick={() => void handleCopy(correctionPrompt, `已复制 ${activeAsset.title} 的修正版 Prompt。`)}
+                      >
+                        Copy Revised Prompt
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-6 border-t border-black/8 pt-5">
+                    <p className="micro-label">Validation Loop</p>
+                    <p className="mt-3 text-[13px] leading-7 text-black/58">
+                      记录你在其他 AI 工具里测试该 Prompt 的结果。分项评分越具体，后续优化就越有依据。
+                    </p>
+                    <div className="mt-4 grid gap-3">
+                      <input
+                        value={validationTool}
+                        onChange={(event) => setValidationTool(event.target.value)}
+                        className="minimal-input text-[13px]"
+                        placeholder="Target tool"
+                      />
+                      <select
+                        value={validationMode}
+                        onChange={(event) => setValidationMode(event.target.value as ValidationMode)}
+                        className="minimal-input text-[13px]"
+                      >
+                        <option value="text_only">Text-only Prompt</option>
+                        <option value="reference_assisted">Prompt + Reference</option>
+                      </select>
+                      <input
+                        value={validationGeneratedImageUrl}
+                        onChange={(event) => setValidationGeneratedImageUrl(event.target.value)}
+                        className="minimal-input text-[13px]"
+                        placeholder="Generated image URL (optional)"
+                      />
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {Object.entries(validationScores).map(([key, value]) => (
+                          <label key={key} className="border border-black/8 bg-white/54 px-3 py-3 text-[12px] leading-6 text-black/68">
+                            <span className="block text-[10px] uppercase tracking-[0.16em] text-black/42">{key}</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={value}
+                              onChange={(event) =>
+                                setValidationScores((current) => ({
+                                  ...current,
+                                  [key]: Number(event.target.value)
+                                }))
+                              }
+                              className="minimal-input mt-2 !bg-transparent !px-0 !py-0 text-[15px]"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      <textarea
+                        value={validationNotes}
+                        onChange={(event) => setValidationNotes(event.target.value)}
+                        className="minimal-input min-h-[100px] resize-none text-[13px] leading-7 text-black/72"
+                        placeholder="What matched? What drifted? What should be corrected next?"
+                      />
+                    </div>
+                    <div className="mt-4 flex items-center justify-between gap-4 text-[12px] text-black/58">
+                      <span>Current average score: {validationAverage}</span>
+                      <button
+                        type="button"
+                        className="border border-black bg-black px-4 py-3 text-[11px] uppercase tracking-[0.16em] text-white disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={isSavingValidation}
+                        onClick={() => void handleSaveValidation()}
+                      >
+                        {isSavingValidation ? "Saving..." : "Save Validation"}
+                      </button>
+                    </div>
+                    <div className="mt-5 border-t border-black/8 pt-4">
+                      <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.16em] text-black/42">
+                        <span>Saved Validation Records</span>
+                        {isLoadingValidations ? <span>Loading...</span> : null}
+                      </div>
+                      {activeValidationItems.length === 0 ? (
+                        <p className="mt-3 text-[12px] leading-7 text-black/52">还没有验证记录。建议至少记录一轮 text-only 和一轮 reference-assisted。</p>
+                      ) : (
+                        <div className="mt-3 space-y-3">
+                          {activeValidationItems.map((item) => (
+                            <article key={item.id} className="border border-black/8 bg-white/54 p-4 text-[12px] leading-7 text-black/68">
+                              <div className="flex flex-wrap items-center gap-2 text-[10px] uppercase tracking-[0.16em] text-black/42">
+                                <span>{item.targetTool}</span>
+                                <span>{item.mode === "reference_assisted" ? "Reference Assisted" : "Text Only"}</span>
+                                <span>Score {item.overallScore}</span>
+                                <span>{item.createdAt.slice(0, 10)}</span>
+                              </div>
+                              <p className="mt-3">{item.notes || "No validation notes."}</p>
+                            </article>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </>
               ) : (

@@ -1,5 +1,7 @@
 export type FeaturePriority = "P0" | "P1" | "P2";
 export type AnalyzeType = "keyword" | "image" | "group";
+export type AnalysisSource = "heuristic" | "openai_vision" | "manual_review";
+export type ValidationMode = "text_only" | "reference_assisted";
 
 export interface Project {
   id: string;
@@ -25,8 +27,12 @@ export interface AssetAnalysis {
   uiComponents?: string[];
   effects?: string[];
   cameraOrMockup?: string[];
+  observations?: string[];
+  detectedText?: string[];
   reconstructionTips?: string[];
   reproducibilityScore?: number;
+  analysisSource?: AnalysisSource;
+  analysisModel?: string;
   prompt: string;
   negativePrompt: string;
 }
@@ -54,4 +60,27 @@ export interface AnalyzeRun {
   summary: string;
   keywords: string[];
   prompt: string;
+}
+
+export interface ValidationScoreBreakdown {
+  composition: number;
+  typography: number;
+  color: number;
+  structure: number;
+  mood: number;
+}
+
+export interface AssetValidation {
+  id: string;
+  assetId: string;
+  projectId: string;
+  targetTool: string;
+  mode: ValidationMode;
+  promptUsed: string;
+  negativePrompt: string;
+  generatedImageUrl?: string;
+  scoreBreakdown: ValidationScoreBreakdown;
+  overallScore: number;
+  notes: string;
+  createdAt: string;
 }

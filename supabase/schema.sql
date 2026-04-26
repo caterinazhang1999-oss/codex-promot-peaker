@@ -53,13 +53,41 @@ create table if not exists public.runs (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.asset_corrections (
+  id uuid primary key default gen_random_uuid(),
+  asset_id uuid not null references public.assets (id) on delete cascade,
+  project_id uuid not null references public.projects (id) on delete cascade,
+  corrected_analysis_json jsonb not null default '{}'::jsonb,
+  notes text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.asset_validations (
+  id uuid primary key default gen_random_uuid(),
+  asset_id uuid not null references public.assets (id) on delete cascade,
+  project_id uuid not null references public.projects (id) on delete cascade,
+  target_tool text not null,
+  mode text not null check (mode in ('text_only', 'reference_assisted')),
+  prompt_used text not null default '',
+  negative_prompt text not null default '',
+  generated_image_url text,
+  score_breakdown_json jsonb not null default '{}'::jsonb,
+  overall_score integer not null default 0 check (overall_score >= 0 and overall_score <= 100),
+  notes text not null default '',
+  created_at timestamptz not null default now()
+);
+
 create index if not exists projects_user_id_created_at_idx on public.projects (user_id, created_at desc);
 create index if not exists assets_project_id_created_at_idx on public.assets (project_id, created_at desc);
 create index if not exists runs_project_id_created_at_idx on public.runs (project_id, created_at desc);
+create index if not exists asset_corrections_asset_id_created_at_idx on public.asset_corrections (asset_id, created_at desc);
+create index if not exists asset_validations_asset_id_created_at_idx on public.asset_validations (asset_id, created_at desc);
 
 alter table public.projects enable row level security;
 alter table public.assets enable row level security;
 alter table public.runs enable row level security;
+alter table public.asset_corrections enable row level security;
+alter table public.asset_validations enable row level security;
 
 drop policy if exists "users can read own projects" on public.projects;
 create policy "users can read own projects"
@@ -214,6 +242,62 @@ using (
     select 1
     from public.projects
     where projects.id = runs.project_id
+      and projects.user_id = (select auth.uid())
+  )
+);
+
+drop policy if exists "users can read own asset corrections" on public.asset_corrections;
+create policy "users can read own asset corrections"
+on public.asset_corrections
+for select
+to authenticated
+using (
+  exists (
+    select 1
+    from public.projects
+    where projects.id = asset_corrections.project_id
+      and projects.user_id = (select auth.uid())
+  )
+);
+
+drop policy if exists "users can insert own asset corrections" on public.asset_corrections;
+create policy "users can insert own asset corrections"
+on public.asset_corrections
+for insert
+to authenticated
+with check (
+  exists (
+    select 1
+    from public.projects
+    where projects.id = asset_corrections.project_id
+      and projects.user_id = (select auth.uid())
+  )
+);
+
+drop policy if exists "users can read own asset validations" on public.asset_validations;
+create policy "users can read own asset validations"
+on public.asset_validations
+for select
+to authenticated
+using (
+  exists (
+    select 1
+    from public.projects
+    where projects.id = asset_validations.project_id
+      and projects.user_id = (select auth.uid())
+  )
+);
+
+drop policy if exists "users can insert own asset validations" on public.asset_validations;
+create policy "users can insert own asset validations"
+on public.asset_validations
+for insert
+to authenticated
+with check (
+  exists (
+    select 1
+    from public.projects
+    where projects.id = asset_validations.project_id
       and projects.user_id = (select auth.uid())
   )
 );

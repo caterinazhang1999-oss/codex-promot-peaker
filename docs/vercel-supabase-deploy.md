@@ -7,7 +7,9 @@
 - `Supabase Auth` 已接入
 - `Supabase Postgres` 已接入项目与素材读写
 - `Supabase Storage` 已接入真实上传链路
+- `OpenAI Responses API` 可作为真实视觉分析层接入
 - `/api/analyze` 已支持把关键词分析和聚合分析写入 `runs`
+- 当前工作台已支持人工修正与复现验证记录
 
 当前建议直接以 `Supabase Storage` 作为首发方案。  
 `Cloudflare R2` 适合作为第二阶段优化，不建议现在就把存储层拆复杂。
@@ -98,6 +100,8 @@ Supabase 官方 Next.js SSR 指南说明，`@supabase/ssr` 方案使用项目 UR
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 - `SUPABASE_STORAGE_BUCKET`
 - `AI_API_KEY`
+- `OPENAI_API_KEY`
+- `OPENAI_VISION_MODEL`
 
 推荐值：
 
@@ -109,6 +113,8 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=你的 publishable key
 NEXT_PUBLIC_SUPABASE_ANON_KEY=如果你还没迁到 publishable key，可暂时保留
 SUPABASE_STORAGE_BUCKET=reference-images
 AI_API_KEY=可选
+OPENAI_API_KEY=你的 OpenAI API key
+OPENAI_VISION_MODEL=gpt-4.1-mini
 ```
 
 Vercel 官方文档说明，环境变量是按 `Production / Preview / Development` 区分的，而且任何变更只会作用于新的部署，不会自动回写旧部署：
@@ -135,6 +141,9 @@ Vercel 官方文档说明，环境变量是按 `Production / Preview / Developme
 7. `reference-images` 存储桶中是否出现对应文件
 8. 点击 `Generate Prompt` 后 `runs` 表中是否有记录
 9. 点击 `Analyze Group` 后 `runs` 表中是否有 `group` 类型记录
+10. 上传一张图片后，`assets.analysis_json.analysisSource` 是否变成 `openai_vision`
+11. 在单图面板保存人工修正后，`asset_corrections` 表中是否有记录
+12. 在验证面板保存评分后，`asset_validations` 表中是否有记录
 
 ## 4. 当前实现范围
 
@@ -145,11 +154,13 @@ Vercel 官方文档说明，环境变量是按 `Production / Preview / Developme
 - 真实上传到 `Supabase Storage`
 - 实时前端回显
 - 关键词分析与聚合分析写入 `runs`
+- 单图重新分析
+- 人工修正写入 `asset_corrections`
+- 外部工具复现评分写入 `asset_validations`
 
 尚未实现：
 
 - 图片压缩与缩略图生成
-- 图片删除联动删除 Storage 对象
 - 失败重传队列
 - R2 双写或迁移
 

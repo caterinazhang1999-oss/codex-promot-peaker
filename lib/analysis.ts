@@ -338,8 +338,11 @@ export function analyzeImage(input: AnalyzeAssetInput): AssetAnalysis {
       uiComponents,
       effects,
       cameraOrMockup,
+      observations: input.observations ?? [],
+      detectedText: [],
       reconstructionTips: uiAnalysis.reconstructionTips,
       reproducibilityScore: 82,
+      analysisSource: "heuristic",
       prompt,
       negativePrompt:
         "dark mode, neon gradients, cluttered dashboard, noisy marketplace UI, distorted text, warped phone perspective, cartoon icons, heavy skeuomorphism"
@@ -353,7 +356,10 @@ export function analyzeImage(input: AnalyzeAssetInput): AssetAnalysis {
     palette: language.palette,
     materials,
     composition,
+    observations: input.observations ?? [],
+    detectedText: [],
     reproducibilityScore: hasCableLanguage ? 78 : 62,
+    analysisSource: "heuristic",
     prompt: buildPrompt({
       styleName,
       mood,

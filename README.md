@@ -12,7 +12,9 @@
 - Supabase Auth SSR 登录链路
 - 项目与素材的真实 Postgres 读写
 - Supabase Storage 签名上传链路
+- OpenAI 视觉分析增强层（有 key 时启用）
 - `/api/analyze` 真实分析与 `runs` 写入
+- 单图重新分析、人工修正与验证闭环 API
 - 核心页面骨架与可演示交互原型
 
 ## 目录结构
@@ -44,12 +46,14 @@ npm run dev
 
 - 建议使用 Node 22 LTS
 - 当前仓库优先走 `Supabase Auth + Postgres + Storage`
+- 当前视觉分析优先走 `OpenAI Responses API + gpt-4.1-mini`
 - 当前项目已切换到轻量版结构：不再依赖 Prisma、独立 Studio 页和独立 Calendar 页
 
 ## Auth 配置提示
 
 - 推荐使用 `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
 - 如果你暂时还在用旧 key，也可以填 `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- 真实视觉分析需要配置 `OPENAI_API_KEY`，可选指定 `OPENAI_VISION_MODEL`
 - Magic Link 登录需要把 Supabase 邮件模板改成 SSR 版本：
   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`
 
@@ -65,12 +69,14 @@ npm run dev
 
 - [Vercel 部署与 Supabase 线上配置清单](/Users/atena/Documents/Codex/2026-04-26-files-mentioned-by-the-user-skill/docs/vercel-supabase-deploy.md)
 - [GitHub 与云端方案](/Users/atena/Documents/Codex/2026-04-26-files-mentioned-by-the-user-skill/docs/github-cloud-plan.md)
+- [视觉分析与验证闭环](/Users/atena/Documents/Codex/2026-04-26-files-mentioned-by-the-user-skill/docs/vision-validation-loop.md)
 
 ## 近期建议
 
 - 先在 Supabase 执行最新 `schema.sql`
 - 再在 Vercel 中导入 GitHub 仓库并配置环境变量
 - 然后用真实账号验证上传、写库和聚合分析
+- 最后用“上传图 -> 修正 Prompt -> 外部工具复现 -> 保存评分”的闭环验证精度
 
 ## GitHub 与云端使用建议
 

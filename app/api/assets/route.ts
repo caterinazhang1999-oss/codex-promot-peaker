@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { analyzeImage } from "@/lib/analysis";
+import { generateAssetAnalysis } from "@/lib/analysis-service";
 import { type AssetRow, mapAssetRow } from "@/lib/data/mappers";
 import { mockAssets } from "@/lib/mock-data";
 import { getSupabaseUrl, isSupabaseConfigured } from "@/lib/supabase/config";
@@ -86,7 +86,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "项目不存在或无权访问。" }, { status: 404 });
   }
 
-  const analysis = analyzeImage({
+  const analysis = await generateAssetAnalysis({
+    imageUrl,
     title,
     imageHint,
     sourceType,
