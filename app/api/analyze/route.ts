@@ -73,6 +73,7 @@ export async function POST(request: Request) {
       id: assetId,
       title: typeof body?.title === "string" ? body.title : undefined,
       imageHint: typeof body?.imageHint === "string" ? body.imageHint : undefined,
+      observations: Array.isArray(body?.observations) ? body.observations : undefined,
       sourceType: body?.sourceType,
       tags: Array.isArray(body?.tags) ? body.tags : undefined
     };

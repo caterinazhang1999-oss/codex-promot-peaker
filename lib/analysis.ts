@@ -6,6 +6,7 @@ export interface AnalyzeAssetInput {
   title?: string;
   tags?: string[];
   imageHint?: string;
+  observations?: string[];
   sourceType?: Asset["sourceType"];
   analysis?: Partial<AssetAnalysis>;
 }
@@ -28,6 +29,140 @@ function unique(values: string[]) {
 
 function includesAny(tokens: string[], matches: string[]) {
   return matches.some((match) => tokens.includes(match));
+}
+
+function classifyDomain(tokens: string[]) {
+  const scoreMap = {
+    portrait: 0,
+    interior: 0,
+    product: 0,
+    design: 0,
+    art: 0,
+    video: 0,
+    common: 0
+  };
+
+  const addScore = (domain: keyof typeof scoreMap, value: number) => {
+    scoreMap[domain] += value;
+  };
+
+  const keywordGroups: Array<{ domain: keyof typeof scoreMap; words: string[]; score: number }> = [
+    { domain: "portrait", words: ["portrait", "face", "beauty", "model", "人物", "肖像", "妆容"], score: 3 },
+    { domain: "interior", words: ["interior", "room", "furniture", "space", "室内", "家具", "空间"], score: 3 },
+    { domain: "product", words: ["product", "object", "packaging", "still", "商品", "产品", "物件"], score: 3 },
+    { domain: "design", words: ["ui", "app", "mobile", "dashboard", "poster", "layout", "typography", "mockup", "界面", "排版", "设计"], score: 4 },
+    { domain: "art", words: ["illustration", "painting", "ink", "watercolor", "插画", "绘画", "艺术"], score: 3 },
+    { domain: "video", words: ["cinematic", "shot", "sequence", "frame", "camera move", "视频", "镜头"], score: 2 },
+    { domain: "common", words: ["lighting", "composition", "camera", "render", "光线", "构图", "摄影"], score: 1 }
+  ];
+
+  keywordGroups.forEach(({ domain, words, score }) => {
+    if (includesAny(tokens, words)) {
+      addScore(domain, score);
+    }
+  });
+
+  if (includesAny(tokens, ["book", "books", "reading", "library", "reader", "书", "阅读"])) {
+    addScore("design", 3);
+    addScore("product", 1);
+  }
+
+  if (includesAny(tokens, ["phone", "iphone", "ios", "screen", "device", "手机"])) {
+    addScore("design", 4);
+  }
+
+  const sortedDomains = Object.entries(scoreMap)
+    .sort((a, b) => b[1] - a[1])
+    .filter(([, score]) => score > 0);
+
+  const primary = (sortedDomains[0]?.[0] as AssetAnalysis["domain"]) ?? "common";
+  const secondary = sortedDomains.slice(1, 3).map(([domain]) => domain);
+  const confidence = sortedDomains[0]?.[1] ? Math.min(0.98, 0.45 + sortedDomains[0][1] / 10) : 0.32;
+
+  return {
+    primary,
+    secondary,
+    confidence
+  };
+}
+
+function detectDesignSubtype(tokens: string[]) {
+  if (includesAny(tokens, ["mobile", "app", "iphone", "ios", "phone", "mockup", "screen", "手机"])) {
+    return "mobile_ui_mockup";
+  }
+
+  if (includesAny(tokens, ["dashboard", "analytics", "saas", "metrics"])) {
+    return "dashboard_ui";
+  }
+
+  if (includesAny(tokens, ["poster", "flyer", "bento", "typography"])) {
+    return "graphic_poster";
+  }
+
+  if (includesAny(tokens, ["catalog", "ecommerce", "archive", "shop"])) {
+    return "editorial_catalog";
+  }
+
+  return "general_design";
+}
+
+function extractUiAnalysis(tokens: string[]) {
+  const subject = unique([
+    includesAny(tokens, ["book", "books", "reading", "library", "reader", "书", "阅读"]) ? "mobile reading app concept" : "",
+    includesAny(tokens, ["iphone", "phone", "ios", "mobile", "mockup", "手机"]) ? "front-facing smartphone mockup" : "",
+    includesAny(tokens, ["book", "books", "cover"]) ? "book cover carousel and reading dashboard" : ""
+  ]);
+
+  const typography = unique([
+    includesAny(tokens, ["bold", "large", "headline", "grotesk", "typography", "大标题", "排版"]) ? "oversized black neo-grotesk headline typography" : "",
+    includesAny(tokens, ["microcopy", "small text", "caption"]) ? "small supporting microcopy and muted labels" : "",
+    includesAny(tokens, ["editorial", "magazine"]) ? "editorial hierarchy with dramatic scale contrast" : ""
+  ]);
+
+  const layout = unique([
+    includesAny(tokens, ["lavender", "purple", "hero"]) ? "lavender upper hero region occupying the top half of the screen" : "",
+    includesAny(tokens, ["white card", "rounded", "panel"]) ? "large rounded white lower content card" : "",
+    includesAny(tokens, ["tabs", "categories"]) ? "horizontal category tabs separating content states" : "",
+    includesAny(tokens, ["grid", "books", "covers"]) ? "book cover grid in the lower section with one oversized stat block" : "",
+    includesAny(tokens, ["centered", "mockup"]) ? "centered front-facing device presentation on a pale studio background" : ""
+  ]);
+
+  const uiComponents = unique([
+    includesAny(tokens, ["carousel", "slider"]) ? "horizontal book carousel" : "",
+    includesAny(tokens, ["glass", "frosted", "overlay"]) ? "translucent frosted overlay bar across the carousel" : "",
+    includesAny(tokens, ["tabs", "categories"]) ? "pill-like category chips and tabs" : "",
+    includesAny(tokens, ["books", "covers"]) ? "book cover thumbnails with editorial spacing" : "",
+    includesAny(tokens, ["streak", "counter", "progress"]) ? "reading streak status row and large numeric stat" : ""
+  ]);
+
+  const effects = unique([
+    includesAny(tokens, ["lavender", "purple"]) ? "soft lavender monochrome UI field" : "",
+    includesAny(tokens, ["glass", "frosted", "blur"]) ? "glassmorphism overlay with mild translucency" : "",
+    includesAny(tokens, ["shadow", "studio"]) ? "soft studio shadow beneath the device" : "",
+    includesAny(tokens, ["clean", "minimal"]) ? "clean vector UI rendering with minimal chrome" : ""
+  ]);
+
+  const cameraOrMockup = unique([
+    includesAny(tokens, ["iphone", "phone", "mockup", "device"]) ? "front-facing iPhone-style device mockup" : "",
+    includesAny(tokens, ["pale background", "studio"]) ? "pale neutral background with centered product-shot framing" : ""
+  ]);
+
+  const reconstructionTips = unique([
+    "优先保留大标题层级、上半 lavender hero 与下半白色圆角卡片的二段结构",
+    "不要强求书封面文字完全一致，应把重点放在 UI 构图、字体比例和颜色关系",
+    "如果目标工具支持参考图，文字 prompt 应负责内容与布局，参考图负责风格与细节",
+    "对于 Midjourney，文本应简化为内容描述，再配合 image prompt 或 style reference 使用"
+  ]);
+
+  return {
+    subject,
+    typography,
+    layout,
+    uiComponents,
+    effects,
+    cameraOrMockup,
+    reconstructionTips
+  };
 }
 
 function deriveLanguage(tokens: string[]) {
@@ -149,9 +284,12 @@ export function analyzeImage(input: AnalyzeAssetInput): AssetAnalysis {
     return matchedMock.analysis;
   }
 
-  const tokens = tokenize([input.title, input.imageHint, ...(input.tags ?? [])].join(" "));
+  const tokens = tokenize([input.title, input.imageHint, ...(input.tags ?? []), ...(input.observations ?? [])].join(" "));
   const language = deriveLanguage(tokens);
+  const domain = classifyDomain(tokens);
   const hasCableLanguage = includesAny(tokens, ["cable", "wire", "clip", "bagel", "loop", "线材", "理线"]);
+  const isDesignDomain = domain.primary === "design";
+  const designSubtype = isDesignDomain ? detectDesignSubtype(tokens) : undefined;
 
   const styleName = hasCableLanguage ? "Cable Archive Catalog Study" : language.styleName;
   const composition = hasCableLanguage
@@ -162,12 +300,60 @@ export function analyzeImage(input: AnalyzeAssetInput): AssetAnalysis {
   );
   const mood = hasCableLanguage ? "quiet, industrial, collectible" : language.mood;
 
+  if (isDesignDomain && designSubtype === "mobile_ui_mockup") {
+    const uiAnalysis = extractUiAnalysis(tokens);
+    const palette = includesAny(tokens, ["lavender", "purple", "violet", "lilac", "淡紫", "紫色"])
+      ? ["#EEF1F5", "#C8C5FF", "#FFFFFF", "#111111"]
+      : ["#F4F1EB", "#D8D1C7", "#FFFFFF", "#111111"];
+
+    const subject = uiAnalysis.subject.length > 0 ? uiAnalysis.subject : ["mobile editorial UI concept"];
+    const typography = uiAnalysis.typography.length > 0 ? uiAnalysis.typography : ["large editorial sans-serif headline typography"];
+    const layout = uiAnalysis.layout.length > 0 ? uiAnalysis.layout : ["dual-zone mobile interface with hero header and lower content card"];
+    const uiComponents = uiAnalysis.uiComponents.length > 0 ? uiAnalysis.uiComponents : ["content carousel", "category tabs", "content grid"];
+    const effects = uiAnalysis.effects.length > 0 ? uiAnalysis.effects : ["clean vector UI rendering", "soft studio shadow"];
+    const cameraOrMockup = uiAnalysis.cameraOrMockup.length > 0 ? uiAnalysis.cameraOrMockup : ["centered smartphone mockup presentation"];
+    const prompt = unique([
+      ...subject,
+      ...layout,
+      ...typography,
+      ...uiComponents,
+      ...effects,
+      ...cameraOrMockup,
+      "minimal Swiss-editorial reading app UI",
+      "portrait 9:16",
+      `palette accents ${palette.join(", ")}`
+    ]).join(", ");
+
+    return {
+      styleName: "Editorial Reading App Mobile Mockup",
+      mood: "clean, editorial, soft futuristic, aspirational",
+      domain: "design",
+      subtype: designSubtype,
+      palette,
+      materials: ["frosted glass overlay", "glossy black device bezel", "flat pastel UI surfaces", "soft studio shadow"],
+      composition: unique([...layout, ...cameraOrMockup]),
+      subject,
+      typography,
+      layout,
+      uiComponents,
+      effects,
+      cameraOrMockup,
+      reconstructionTips: uiAnalysis.reconstructionTips,
+      reproducibilityScore: 82,
+      prompt,
+      negativePrompt:
+        "dark mode, neon gradients, cluttered dashboard, noisy marketplace UI, distorted text, warped phone perspective, cartoon icons, heavy skeuomorphism"
+    };
+  }
+
   return {
     styleName,
     mood,
+    domain: domain.primary,
     palette: language.palette,
     materials,
     composition,
+    reproducibilityScore: hasCableLanguage ? 78 : 62,
     prompt: buildPrompt({
       styleName,
       mood,

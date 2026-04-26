@@ -17,6 +17,16 @@ export interface AssetAnalysis {
   palette: string[];
   materials: string[];
   composition: string[];
+  domain?: "portrait" | "interior" | "product" | "design" | "art" | "video" | "common";
+  subtype?: string;
+  subject?: string[];
+  typography?: string[];
+  layout?: string[];
+  uiComponents?: string[];
+  effects?: string[];
+  cameraOrMockup?: string[];
+  reconstructionTips?: string[];
+  reproducibilityScore?: number;
   prompt: string;
   negativePrompt: string;
 }
