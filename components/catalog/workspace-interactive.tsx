@@ -10,9 +10,27 @@ import {
   useState
 } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { createClient as createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { CatalogFigure, ColorDots, getVisualForId } from "@/components/catalog/catalog-primitives";
 import { mockGroupRun, mockKeywordRun } from "@/lib/mock-data";
 import type { AnalyzeRun, Asset, AssetAnalysis, Project } from "@/lib/types";
+
+interface AnalyzeResponse<T> {
+  result: T;
+}
+
+interface UploadUrlResponse {
+  bucket: string;
+  path: string;
+  token: string;
+  signedUrl: string;
+  publicUrl: string;
+}
+
+interface CreateAssetResponse {
+  asset: Asset;
+}
 
 function createPendingAnalysis(): AssetAnalysis {
   return {
@@ -95,8 +113,8 @@ async function getClipboardFilesFromRead(items: ClipboardItem[]) {
   return files.filter((file) => file.size > 0);
 }
 
-async function requestAnalyze<T>(payload: Record<string, unknown>) {
-  const response = await fetch("/api/analyze", {
+async function requestJson<T>(url: string, payload: Record<string, unknown>) {
+  const response = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json"
@@ -104,11 +122,17 @@ async function requestAnalyze<T>(payload: Record<string, unknown>) {
     body: JSON.stringify(payload)
   });
 
+  const body = (await response.json().catch(() => ({}))) as T & { message?: string };
+
   if (!response.ok) {
-    throw new Error("分析服务暂时不可用。");
+    throw new Error(body.message ?? "请求失败。");
   }
 
-  return (await response.json()) as T;
+  return body;
+}
+
+function uniqueIds(values: string[]) {
+  return Array.from(new Set(values.filter(Boolean)));
 }
 
 export function WorkspaceInteractive({
@@ -120,6 +144,7 @@ export function WorkspaceInteractive({
   assets: Asset[];
   usingMock: boolean;
 }) {
+  const router = useRouter();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const dropzoneRef = useRef<HTMLDivElement | null>(null);
   const objectUrlsRef = useRef<string[]>([]);
@@ -183,8 +208,9 @@ export function WorkspaceInteractive({
   );
 
   async function analyzeSingleAsset(asset: Asset) {
-    const payload = await requestAnalyze<{ result: AssetAnalysis }>({
+    const payload = await requestJson<AnalyzeResponse<AssetAnalysis>>("/api/analyze", {
       type: "image",
+      projectId: project.id,
       assetId: asset.id,
       title: asset.title,
       imageHint: asset.imageHint,
@@ -203,6 +229,58 @@ export function WorkspaceInteractive({
           : item
       )
     );
+  }
+
+  async function uploadAssetToSupabase({
+    file,
+    sourceType,
+    optimisticAsset
+  }: {
+    file: File;
+    sourceType: Asset["sourceType"];
+    optimisticAsset: Asset;
+  }) {
+    const upload = await requestJson<UploadUrlResponse>("/api/assets/upload-url", {
+      projectId: project.id,
+      fileName: file.name,
+      contentType: file.type,
+      sourceType
+    });
+
+    const supabase = createSupabaseBrowserClient();
+    const { error: uploadError } = await supabase.storage.from(upload.bucket).uploadToSignedUrl(upload.path, upload.token, file, {
+      cacheControl: "3600",
+      contentType: file.type,
+      upsert: false
+    });
+
+    if (uploadError) {
+      throw new Error(uploadError.message);
+    }
+
+    const created = await requestJson<CreateAssetResponse>("/api/assets", {
+      projectId: project.id,
+      title: optimisticAsset.title,
+      imageUrl: upload.publicUrl,
+      thumbnailUrl: upload.publicUrl,
+      storagePath: upload.path,
+      sourceType,
+      tags: optimisticAsset.tags,
+      imageHint: file.name
+    });
+
+    setAssetItems((current) =>
+      current.map((item) =>
+        item.id === optimisticAsset.id
+          ? {
+              ...created.asset,
+              previewUrl: created.asset.previewUrl ?? optimisticAsset.previewUrl
+            }
+          : item
+      )
+    );
+    setSelectedIds((current) => current.map((id) => (id === optimisticAsset.id ? created.asset.id : id)));
+    setActiveAssetId((current) => (current === optimisticAsset.id ? created.asset.id : current));
   }
 
   async function handleIncomingFiles(files: File[], sourceType: Asset["sourceType"]) {
@@ -229,12 +307,28 @@ export function WorkspaceInteractive({
     setAssetItems((current) => [...localAssets, ...current]);
     setActiveAssetId(localAssets[0]?.id ?? null);
     setSelectedIds((current) => uniqueIds([...localAssets.map((asset) => asset.id), ...current]).slice(0, 6));
-    setFlashMessage(`已接收 ${localAssets.length} 张新图片，正在分析中。`);
+    setFlashMessage(`已接收 ${localAssets.length} 张新图片，正在处理。`);
 
     try {
-      await Promise.all(localAssets.map((asset) => analyzeSingleAsset(asset)));
-      setFlashMessage(`已完成 ${localAssets.length} 张图片的初步分析。`);
-    } catch {
+      if (usingMock) {
+        await Promise.all(localAssets.map((asset) => analyzeSingleAsset(asset)));
+      } else {
+        for (const [index, file] of files.entries()) {
+          await uploadAssetToSupabase({
+            file,
+            sourceType,
+            optimisticAsset: localAssets[index]
+          });
+        }
+      }
+
+      setFlashMessage(`已完成 ${localAssets.length} 张图片的上传与分析。`);
+      if (!usingMock) {
+        router.refresh();
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "上传失败，请稍后重试。";
+
       setAssetItems((current) =>
         current.map((item) =>
           localAssets.some((asset) => asset.id === item.id)
@@ -243,16 +337,17 @@ export function WorkspaceInteractive({
                 analysisStatus: "ready",
                 analysis: {
                   ...item.analysis,
-                  styleName: "Analysis Fallback",
-                  mood: "analysis unavailable, please retry",
-                  composition: ["analysis fallback generated for prototype"],
-                  prompt: "minimal catalog product study, calm grid, pale background, object-centered composition"
+                  styleName: "Upload Failed",
+                  mood: "upload interrupted",
+                  composition: ["upload or database write failed"],
+                  prompt: "retry upload after checking Supabase Storage bucket and project policies",
+                  negativePrompt: ""
                 }
               }
             : item
         )
       );
-      setFlashMessage("上传已完成，但部分图片分析失败，系统已使用演示级回退结果。");
+      setFlashMessage(message);
     } finally {
       setIsUploading(false);
     }
@@ -262,8 +357,9 @@ export function WorkspaceInteractive({
     setIsGeneratingKeyword(true);
 
     try {
-      const payload = await requestAnalyze<{ result: AnalyzeRun }>({
+      const payload = await requestJson<AnalyzeResponse<AnalyzeRun>>("/api/analyze", {
         type: "keyword",
+        projectId: project.id,
         input: keywordText
       });
 
@@ -280,8 +376,9 @@ export function WorkspaceInteractive({
     setIsGeneratingGroup(true);
 
     try {
-      const payload = await requestAnalyze<{ result: AnalyzeRun }>({
+      const payload = await requestJson<AnalyzeResponse<AnalyzeRun>>("/api/analyze", {
         type: "group",
+        projectId: project.id,
         assets: selectedAssets.map((asset) => ({
           id: asset.id,
           title: asset.title,
@@ -363,9 +460,13 @@ export function WorkspaceInteractive({
     <div className="space-y-10">
       {usingMock ? (
         <section className="paper-note p-5 text-[13px] leading-7 text-black/58">
-          当前显示的是示例工作台，但交互已经接近正式演示原型：支持拖拽上传、粘贴图片、真实分析接口调用和复制提示反馈。
+          当前显示的是示例工作台。配置好 Supabase 后，这里会直接切换为真实上传、真实存储和真实项目数据。
         </section>
-      ) : null}
+      ) : (
+        <section className="paper-note p-5 text-[13px] leading-7 text-black/58">
+          当前工作台已连接 Supabase：图片会上传到 Storage，素材记录会写入 Postgres，聚合分析结果会写入 runs。
+        </section>
+      )}
 
       <div className={`floating-toast ${flashMessage ? "is-visible" : ""}`}>{flashMessage}</div>
 
@@ -455,7 +556,7 @@ export function WorkspaceInteractive({
                   <p className="micro-label">Intake</p>
                   <h2 className="mt-3 text-[26px] font-medium tracking-[-0.05em]">Drop, paste, or click to upload references</h2>
                   <p className="mt-3 max-w-xl text-[13px] leading-7 text-black/58">
-                    直接拖拽图片到这里，或点中区域后按 Cmd/Ctrl+V 粘贴截图。新素材会立刻进入左侧网格，并触发单图分析。
+                    直接拖拽图片到这里，或点中区域后按 Cmd/Ctrl+V 粘贴截图。真实环境下图片会进入 Supabase Storage，并同步写入项目资产库。
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -661,8 +762,4 @@ export function WorkspaceInteractive({
       </section>
     </div>
   );
-}
-
-function uniqueIds(values: string[]) {
-  return Array.from(new Set(values.filter(Boolean)));
 }

@@ -9,9 +9,11 @@
 - MVP PRD 文档
 - 技术落地方案文档
 - Next.js Web 骨架
-- Supabase-first 配置占位
-- 轻量 API 路由占位
-- 核心页面骨架与 Mock 数据
+- Supabase Auth SSR 登录链路
+- 项目与素材的真实 Postgres 读写
+- Supabase Storage 签名上传链路
+- `/api/analyze` 真实分析与 `runs` 写入
+- 核心页面骨架与可演示交互原型
 
 ## 目录结构
 
@@ -51,11 +53,24 @@ npm run dev
 - Magic Link 登录需要把 Supabase 邮件模板改成 SSR 版本：
   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`
 
+## 线上部署
+
+推荐部署组合：
+
+- 前端：Vercel
+- 登录与数据库：Supabase Auth + Postgres
+- 图片存储：Supabase Storage
+
+完整操作清单见：
+
+- [Vercel 部署与 Supabase 线上配置清单](/Users/atena/Documents/Codex/2026-04-26-files-mentioned-by-the-user-skill/docs/vercel-supabase-deploy.md)
+- [GitHub 与云端方案](/Users/atena/Documents/Codex/2026-04-26-files-mentioned-by-the-user-skill/docs/github-cloud-plan.md)
+
 ## 近期建议
 
-- 先接通 Supabase 登录
-- 再接入图片签名上传和项目真实读写
-- 最后打通统一分析接口 `/api/analyze`
+- 先在 Supabase 执行最新 `schema.sql`
+- 再在 Vercel 中导入 GitHub 仓库并配置环境变量
+- 然后用真实账号验证上传、写库和聚合分析
 
 ## GitHub 与云端使用建议
 

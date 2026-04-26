@@ -1,74 +1,8 @@
 import { mockAssets, mockProjects } from "@/lib/mock-data";
-import { Asset, AssetAnalysis, Project } from "@/lib/types";
+import { Asset, Project } from "@/lib/types";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
-
-interface ProjectRow {
-  id: string;
-  name: string;
-  description: string | null;
-  tags: string[] | null;
-  created_at: string;
-}
-
-interface AssetRow {
-  id: string;
-  project_id: string;
-  title: string | null;
-  source_type: "PASTE" | "UPLOAD" | "URL_IMPORT" | null;
-  created_at: string;
-  tags: string[] | null;
-  analysis_status: "ready" | "pending" | null;
-  analysis_json: Partial<AssetAnalysis> | null;
-}
-
-function fallbackAnalysis(): AssetAnalysis {
-  return {
-    styleName: "Pending Analysis",
-    mood: "awaiting analysis",
-    palette: [],
-    materials: [],
-    composition: [],
-    prompt: "This asset has not been analyzed yet.",
-    negativePrompt: ""
-  };
-}
-
-function mapAssetRow(row: AssetRow): Asset {
-  const analysis = row.analysis_json;
-
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    title: row.title ?? "Untitled Asset",
-    createdAt: row.created_at,
-    sourceType: row.source_type ?? "UPLOAD",
-    analysisStatus: row.analysis_status ?? "pending",
-    imageHint: "",
-    tags: row.tags ?? [],
-    analysis: {
-      ...fallbackAnalysis(),
-      ...analysis,
-      palette: Array.isArray(analysis?.palette) ? analysis.palette : [],
-      materials: Array.isArray(analysis?.materials) ? analysis.materials : [],
-      composition: Array.isArray(analysis?.composition) ? analysis.composition : []
-    }
-  };
-}
-
-function mapProjectRow(row: ProjectRow, assets: Asset[]): Project {
-  const lastActivityAt = assets[0]?.createdAt ?? row.created_at;
-
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description ?? "",
-    cover: "",
-    tags: row.tags ?? [],
-    totalAssets: assets.length,
-    lastActivityAt: lastActivityAt.slice(0, 10)
-  };
-}
+import { type AssetRow, type ProjectRow, mapAssetRow, mapProjectRow } from "@/lib/data/mappers";
 
 export async function getCurrentUser() {
   if (!isSupabaseConfigured()) {
@@ -128,7 +62,7 @@ export async function listProjectsForCurrentUser() {
   if (projectIds.length > 0) {
     const { data } = await supabase
       .from("assets")
-      .select("id, project_id, title, source_type, created_at, tags, analysis_status, analysis_json")
+      .select("id, project_id, title, image_url, thumbnail_url, storage_path, source_type, created_at, tags, analysis_status, analysis_json")
       .in("project_id", projectIds)
       .order("created_at", { ascending: false });
 
@@ -201,7 +135,7 @@ export async function getProjectWorkspace(projectId: string) {
 
   const { data: assetRows, error: assetError } = await supabase
     .from("assets")
-    .select("id, project_id, title, source_type, created_at, tags, analysis_status, analysis_json")
+    .select("id, project_id, title, image_url, thumbnail_url, storage_path, source_type, created_at, tags, analysis_status, analysis_json")
     .eq("project_id", projectId)
     .order("created_at", { ascending: false });
 

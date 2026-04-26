@@ -28,6 +28,9 @@ export interface Asset {
   createdAt: string;
   sourceType: "PASTE" | "UPLOAD" | "URL_IMPORT";
   analysisStatus: "ready" | "pending";
+  imageUrl?: string;
+  thumbnailUrl?: string;
+  storagePath?: string;
   imageHint: string;
   previewUrl?: string;
   tags: string[];

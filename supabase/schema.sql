@@ -15,6 +15,7 @@ create table if not exists public.assets (
   title text,
   image_url text not null default '',
   thumbnail_url text,
+  storage_path text,
   source_type text not null default 'UPLOAD' check (source_type in ('PASTE', 'UPLOAD', 'URL_IMPORT')),
   tags text[] not null default '{}',
   analysis_status text not null default 'pending' check (analysis_status in ('pending', 'ready')),
@@ -22,6 +23,25 @@ create table if not exists public.assets (
   created_at timestamptz not null default now(),
   analyzed_at timestamptz
 );
+
+alter table public.assets add column if not exists image_url text not null default '';
+alter table public.assets add column if not exists thumbnail_url text;
+alter table public.assets add column if not exists storage_path text;
+alter table public.assets add column if not exists source_type text not null default 'UPLOAD';
+alter table public.assets add column if not exists tags text[] not null default '{}';
+alter table public.assets add column if not exists analysis_status text not null default 'pending';
+alter table public.assets add column if not exists analysis_json jsonb not null default '{}'::jsonb;
+alter table public.assets add column if not exists analyzed_at timestamptz;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'reference-images',
+  'reference-images',
+  true,
+  10485760,
+  array['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif']
+)
+on conflict (id) do nothing;
 
 create table if not exists public.runs (
   id uuid primary key default gen_random_uuid(),
@@ -196,4 +216,38 @@ using (
     where projects.id = runs.project_id
       and projects.user_id = (select auth.uid())
   )
+);
+
+drop policy if exists "authenticated users can upload own reference images" on storage.objects;
+create policy "authenticated users can upload own reference images"
+on storage.objects
+for insert
+to authenticated
+with check (
+  bucket_id = 'reference-images'
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+);
+
+drop policy if exists "authenticated users can update own reference images" on storage.objects;
+create policy "authenticated users can update own reference images"
+on storage.objects
+for update
+to authenticated
+using (
+  bucket_id = 'reference-images'
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+)
+with check (
+  bucket_id = 'reference-images'
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+);
+
+drop policy if exists "authenticated users can delete own reference images" on storage.objects;
+create policy "authenticated users can delete own reference images"
+on storage.objects
+for delete
+to authenticated
+using (
+  bucket_id = 'reference-images'
+  and (storage.foldername(name))[1] = (select auth.uid())::text
 );
